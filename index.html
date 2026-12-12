@@ -358,6 +358,21 @@ function syncOnlineHandles(){
   });
   if(changed)sv();
 }
+function isKnownExistingUser(handle,wsId=null){
+  const q=normQuery(handle);
+  if(!q)return false;
+  if(userIndex.some(it=>it.login!==me.l&&normQuery(it.handle)===q))return true;
+  if(serverDirectory.some(u=>normQuery(parseHandle(u.user,u.login||u.id))===q))return true;
+  if(remoteMatches.some(u=>normQuery(parseHandle(u.user,u.login||u.id))===q))return true;
+  if(onlineUsers.some(u=>(wsId&&u.id===wsId)||normQuery(parseHandle(u.user,u.id))===q))return true;
+  return false;
+}
+function canMessageOrCallChat(chatObj){
+  if(!chatObj)return false;
+  if(chatObj.id===999||chatObj.id===1||chatObj.customRoom)return true;
+  if(chatObj.peerHandle)return isKnownExistingUser(chatObj.peerHandle,chatObj.peerId);
+  return true;
+}
 async function pushMsg(item,targetCid=cid){const a=me.ch.find(c=>c.id===targetCid);if(!a)return;a.m.push(item);sv();drawMsgs()}
 function resetAuthOtp(){pendingUser=null;pendingCode="";otpBox.style.display="none";otpInp.value="";go.textContent=isR?"Создать аккаунт":"Войти в DOTstax"}
 t1.onclick=()=>{isR=0;t1.classList.add("on");t2.classList.remove("on");reg.style.display="none";err.textContent="";resetAuthOtp()}
@@ -434,6 +449,7 @@ function connectWs(){
 }
 function openDmByHandle(handle,displayName,wsId=null){
   const h=parseHandle(handle);
+  if(!isKnownExistingUser(h,wsId))return;
   const onMatch=onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(h));
   const resolvedWsId=wsId||(onMatch?onMatch.id:null);
   const label=displayName&&!displayName.startsWith("@")?`${displayName} (${h})`:h;
@@ -498,10 +514,9 @@ function drawLists(){
   });
 
   if(q&&!foundItems.length){
-    const directHandle=parseHandle(rawVal);
-    const d=document.createElement("div");d.className="row on";
-    d.innerHTML=`<div class="av" style="width:34px;height:34px;font-size:12px">+</div><div style="min-width:0"><b>Открыть чат с ${directHandle}</b><div style="font-size:12px;color:var(--a)">Нажми или жми «Поиск»</div></div>`;
-    d.onclick=()=>openDmByHandle(directHandle,directHandle,null);f3.appendChild(d);
+    const d=document.createElement("div");d.className="row";d.style.opacity=".65";d.style.cursor="default";
+    d.innerHTML=`<div class="av" style="width:34px;height:34px;font-size:12px">?</div><div style="min-width:0"><b>Пользователь не найден</b><div style="font-size:12px">Такого @username не существует</div></div>`;
+    f3.appendChild(d);
   } else {
     foundItems.forEach(item=>{
       const d=document.createElement("div");d.className="row";
@@ -542,7 +557,7 @@ function runSearchNow(){
 sr.oninput=()=>{drawLists();clearTimeout(srTimer);const q=normQuery(sr.value);if(q)srTimer=setTimeout(()=>requestServerSearch(q),180)};
 sr.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();clearTimeout(srTimer);runSearchNow()}};
 srBtn.onclick=()=>{clearTimeout(srTimer);runSearchNow()};
-add.onclick=()=>{const n=prompt("Название нового чата:");if(!n)return;me.ch.push({id:Date.now(),n:n.trim(),m:[]});sv();draw()};
+add.onclick=()=>{const n=prompt("Название нового чата:");if(!n)return;me.ch.push({id:Date.now(),n:n.trim(),customRoom:true,m:[]});sv();draw()};
 clr.onclick=()=>{const a=me.ch.find(c=>c.id===cid);if(!a)return;a.m=[];sv();drawMsgs()};
 
 function handleBotCommand(txt){
@@ -554,9 +569,11 @@ function handleBotCommand(txt){
   return true;
 }
 mf.onsubmit=e=>{
-  e.preventDefault();const t=mi.value.trim();if(!t)return;mi.value="";
-  if(handleBotCommand(t))return;
+  e.preventDefault();const t=mi.value.trim();if(!t)return;
+  if(handleBotCommand(t)){mi.value="";return}
   const a=me.ch.find(c=>c.id===cid);
+  if(!canMessageOrCallChat(a))return alert("Этот пользователь не найден в базе — писать можно только существующим юзерам.");
+  mi.value="";
   const targetWs=peerWsId||(a?.peerHandle?onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id:null);
   if(targetWs&&ws&&ws.readyState===1){ws.send(JSON.stringify({type:"chat",to:targetWs,msgType:"text",text:t,fromUser:me.u,fromName:me.n}))}
   pushMsg({type:"text",t,o:1});
@@ -566,9 +583,10 @@ mi.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&swEnter.checked){e.preventDefa
 picBtn.onclick=()=>picFile.click();
 picFile.onchange=()=>{
   const f=picFile.files[0];if(!f)return;
+  const a=me.ch.find(c=>c.id===cid);
+  if(!canMessageOrCallChat(a)){picFile.value="";return alert("Этот пользователь не найден в базе — отправлять файлы можно только существующим юзерам.")}
   const r=new FileReader();
   r.onload=()=>{
-    const a=me.ch.find(c=>c.id===cid);
     const targetWs=peerWsId||(a?.peerHandle?onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id:null);
     if(targetWs&&ws&&ws.readyState===1){ws.send(JSON.stringify({type:"chat",to:targetWs,msgType:"img",src:r.result,text:f.name,fromUser:me.u,fromName:me.n}))}
     pushMsg({type:"img",src:r.result,t:f.name,o:1});
@@ -690,8 +708,11 @@ testRingBtn.onclick=()=>{
 };
 callBtn.onclick=async()=>{
   const a=me.ch.find(c=>c.id===cid);
-  const target=peerWsId||(a?.peerHandle?onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id:null);
-  if(!target||!ws||ws.readyState!==1)return alert("Собеседник оффлайн — выберите пользователя в сети (или нажмите 📲 для теста входящего звонка)");
+  if(!a?.peerHandle||!isKnownExistingUser(a.peerHandle,peerWsId)){
+    return alert("Звонить можно только существующим пользователям.");
+  }
+  const target=peerWsId||onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id;
+  if(!target||!ws||ws.readyState!==1)return alert("Пользователь сейчас оффлайн.");
   callPeerId=target;callPeer.textContent="Звонок: "+(a?.n||target);callSt.textContent="Вызов...";callTimer.textContent="Гудок...";
   setCallModeUI("active");callMod.classList.add("on");
   startRingtone();
@@ -731,15 +752,19 @@ function closeMedia(){
 }
 camBtn.onclick=()=>openMedia("photo");circBtn.onclick=()=>openMedia("circle");mediaClose.onclick=closeMedia;
 snapBtn.onclick=()=>{
-  if(!stream)return;const c=document.createElement("canvas");c.width=480;c.height=480;
-  c.getContext("2d").drawImage(camVid,0,0,480,480);const url=c.toDataURL("image/jpeg",.88);
+  if(!stream)return;
   const a=me.ch.find(x=>x.id===cid);
+  if(!canMessageOrCallChat(a))return alert("Этот пользователь не найден в базе — отправлять фото можно только существующим юзерам.");
+  const c=document.createElement("canvas");c.width=480;c.height=480;
+  c.getContext("2d").drawImage(camVid,0,0,480,480);const url=c.toDataURL("image/jpeg",.88);
   const targetWs=peerWsId||(a?.peerHandle?onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id:null);
   if(targetWs&&ws&&ws.readyState===1)ws.send(JSON.stringify({type:"chat",to:targetWs,msgType:"img",src:url,text:"Фото с камеры",fromUser:me.u,fromName:me.n}));
   pushMsg({type:"img",src:url,t:"Фото с камеры",o:1});closeMedia();
 };
 recBtn.onclick=()=>{
   if(!stream)return;
+  const a=me.ch.find(x=>x.id===cid);
+  if(!canMessageOrCallChat(a))return alert("Этот пользователь не найден в базе — отправлять кружочки можно только существующим юзерам.");
   if(!recorder||recorder.state==="inactive"){
     chunks=[];const mime=MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")?"video/webm;codecs=vp8,opus":"video/webm";
     recorder=new MediaRecorder(stream,{mimeType:mime});
@@ -747,7 +772,6 @@ recBtn.onclick=()=>{
     recorder.onstop=()=>{
       const blob=new Blob(chunks,{type:recorder.mimeType||"video/webm"});const r=new FileReader();
       r.onload=()=>{
-        const a=me.ch.find(x=>x.id===cid);
         const targetWs=peerWsId||(a?.peerHandle?onlineUsers.find(o=>normQuery(parseHandle(o.user,o.id))===normQuery(a.peerHandle))?.id:null);
         if(targetWs&&ws&&ws.readyState===1)ws.send(JSON.stringify({type:"chat",to:targetWs,msgType:"circle",src:r.result,fromUser:me.u,fromName:me.n}));
         pushMsg({type:"circle",src:r.result,o:1});closeMedia();
